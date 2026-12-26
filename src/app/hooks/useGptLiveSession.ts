@@ -44,6 +44,10 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
   const lastInputDeltaAtRef = useRef(0);
   const lastOutputDeltaAtRef = useRef(0);
   const historyRef = useRef<string[]>([]);
+  const backendAgentInFlightRef = useRef(false);
+  const backendAgentAbortRef = useRef<AbortController | null>(null);
+  const pendingBackendAgentRef = useRef<{ delegationId: string; question: string } | null>(null);
+  const handledDelegationsRef = useRef(new Set<string>());
   const goodbyeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<SessionStatus>('DISCONNECTED');
   const { addTranscriptMessage, updateTranscriptMessage, updateTranscriptItem } = useTranscript();
@@ -62,8 +66,13 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
     if (goodbyeTimerRef.current) clearTimeout(goodbyeTimerRef.current);
     goodbyeTimerRef.current = null;
     dataChannelRef.current?.close();
+    backendAgentAbortRef.current?.abort();
+    backendAgentAbortRef.current = null;
+    pendingBackendAgentRef.current = null;
     peerConnectionRef.current?.close();
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current?.getTracks().forEach((track) => {
+      track.stop();
+    });
     dataChannelRef.current = null;
     peerConnectionRef.current = null;
     streamRef.current = null;
@@ -73,7 +82,15 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
 
   const sendEvent = useCallback(
     (event: Record<string, unknown>) => {
-      if (['input_audio_buffer.clear', 'input_audio_buffer.commit', 'response.cancel', 'response.create'].includes(String(event.type))) return;
+      if (
+        [
+          'input_audio_buffer.clear',
+          'input_audio_buffer.commit',
+          'response.cancel',
+          'response.create',
+        ].includes(String(event.type))
+      )
+        return;
       const channel = dataChannelRef.current;
       if (channel?.readyState !== 'open') return;
       channel.send(JSON.stringify(event));
@@ -82,9 +99,8 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
     [logClientEvent],
   );
 
-  const queryHermes = useCallback(
-    async (delegationId: string) => {
-      const question = [...inputTextRef.current.values()].at(-1)?.trim() || '';
+  const queryBackendAgent = useCallback(
+    async (delegationId: string, question: string, signal: AbortSignal) => {
       if (!question) {
         sendEvent({
           type: 'session.commentary.append',
@@ -104,13 +120,15 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
             sessionId: sessionIdRef.current,
             history: historyRef.current.slice(-6),
           }),
+          signal,
         });
         const data = (await response.json().catch(() => null)) as {
           answer?: string;
           error?: string;
         } | null;
         answer = response.ok && data?.answer ? data.answer : data?.error || answer;
-      } catch {
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
         // Keep the voice session alive and report a safe retry message.
       }
       historyRef.current.push(question, answer);
@@ -125,17 +143,54 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
     [sendEvent],
   );
 
+  const queueBackendAgent = useCallback(
+    (delegationId: string) => {
+      if (handledDelegationsRef.current.has(delegationId)) return;
+      handledDelegationsRef.current.add(delegationId);
+      const question = [...inputTextRef.current.values()].at(-1)?.trim() || '';
+      if (!question) {
+        sendEvent({
+          type: 'session.commentary.append',
+          event_id: crypto.randomUUID(),
+          delegation_id: delegationId,
+          content: 'Não consegui ouvir a pergunta inteira. Pode repetir, por favor?',
+        });
+        return;
+      }
+      if (backendAgentInFlightRef.current) {
+        if (/^(ok|okay|certo|tá|ta|sim|uhum|entendi|beleza)[.! ]*$/i.test(question)) return;
+        pendingBackendAgentRef.current = { delegationId, question };
+        backendAgentAbortRef.current?.abort();
+        return;
+      }
+      backendAgentInFlightRef.current = true;
+      const controller = new AbortController();
+      backendAgentAbortRef.current = controller;
+      void queryBackendAgent(delegationId, question, controller.signal).finally(() => {
+        if (backendAgentAbortRef.current === controller) backendAgentAbortRef.current = null;
+        backendAgentInFlightRef.current = false;
+        const pending = pendingBackendAgentRef.current;
+        pendingBackendAgentRef.current = null;
+        if (pending) {
+          handledDelegationsRef.current.delete(pending.delegationId);
+          queueBackendAgent(pending.delegationId);
+        }
+      });
+    },
+    [queryBackendAgent],
+  );
+
   const handleEvent = useCallback(
     (event: any) => {
       logServerEvent(event);
       const type = event?.type;
       if (type === 'session.input_transcript.delta') {
         const now = Date.now();
-        const id = event.item_id || (
-          activeInputIdRef.current && now - lastInputDeltaAtRef.current < 2000
+        const id =
+          event.item_id ||
+          (activeInputIdRef.current && now - lastInputDeltaAtRef.current < 2000
             ? activeInputIdRef.current
-            : `live-input-${crypto.randomUUID()}`
-        );
+            : `live-input-${crypto.randomUUID()}`);
         activeInputIdRef.current = id;
         lastInputDeltaAtRef.current = now;
         const text = `${inputTextRef.current.get(id) || ''}${event.delta || ''}`;
@@ -147,7 +202,10 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
         updateTranscriptMessage(id, text, false);
         return;
       }
-      if (type === 'session.input_transcript.done' || type === 'session.input_transcript.completed') {
+      if (
+        type === 'session.input_transcript.done' ||
+        type === 'session.input_transcript.completed'
+      ) {
         const id = event.item_id || activeInputIdRef.current;
         if (id) {
           const text = event.transcript || inputTextRef.current.get(id) || '[inaudível]';
@@ -160,11 +218,11 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
       }
       if (type === 'session.output_transcript.delta') {
         const now = Date.now();
-        const id = event.item_id || (
-          activeOutputIdRef.current && now - lastOutputDeltaAtRef.current < 2000
+        const id =
+          event.item_id ||
+          (activeOutputIdRef.current && now - lastOutputDeltaAtRef.current < 2000
             ? activeOutputIdRef.current
-            : `live-output-${crypto.randomUUID()}`
-        );
+            : `live-output-${crypto.randomUUID()}`);
         activeOutputIdRef.current = id;
         lastOutputDeltaAtRef.current = now;
         const text = `${outputTextRef.current.get(id) || ''}${event.delta || ''}`;
@@ -178,7 +236,10 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
           goodbyeTimerRef.current = setTimeout(closeConnection, 1200);
         return;
       }
-      if (type === 'session.output_transcript.done' || type === 'session.output_transcript.completed') {
+      if (
+        type === 'session.output_transcript.done' ||
+        type === 'session.output_transcript.completed'
+      ) {
         const id = event.item_id || activeOutputIdRef.current;
         if (!id) return;
         const text = event.transcript || outputTextRef.current.get(id) || '';
@@ -190,14 +251,22 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
         return;
       }
       if (type === 'session.delegation.created' && event.delegation?.target === 'client') {
-        setTimeout(() => void queryHermes(event.delegation.id), 350);
+        setTimeout(() => queueBackendAgent(event.delegation.id), 350);
         return;
       }
       if (type === 'error') {
         callbacks.onConnectionError?.(event.error?.message || 'Erro na sessão GPT-Live.');
       }
     },
-    [addTranscriptMessage, callbacks, closeConnection, logServerEvent, queryHermes, updateTranscriptItem, updateTranscriptMessage],
+    [
+      addTranscriptMessage,
+      callbacks,
+      closeConnection,
+      logServerEvent,
+      queueBackendAgent,
+      updateTranscriptItem,
+      updateTranscriptMessage,
+    ],
   );
 
   const connect = useCallback(
@@ -213,16 +282,24 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
           if (mode === 'pushToTalk' && track.kind === 'audio') track.enabled = false;
           pc.addTrack(track, stream);
         });
-        if (audioElement) pc.ontrack = (event) => { audioElement.srcObject = event.streams[0]; };
+        if (audioElement)
+          pc.ontrack = (event) => {
+            audioElement.srcObject = event.streams[0];
+          };
         const channel = pc.createDataChannel('oai-events');
         channel.onmessage = (event) => {
-          try { handleEvent(JSON.parse(event.data)); } catch { /* ignore malformed event */ }
+          try {
+            handleEvent(JSON.parse(event.data));
+          } catch {
+            /* ignore malformed event */
+          }
         };
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await waitForIce(pc);
         const sdp = pc.localDescription?.sdp || '';
-        if (!sdp.includes('m=audio')) throw new SessionSetupError('O navegador não gerou uma faixa de áudio.');
+        if (!sdp.includes('m=audio'))
+          throw new SessionSetupError('O navegador não gerou uma faixa de áudio.');
         const response = await fetch('/api/live/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -234,7 +311,11 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
           }),
           signal: AbortSignal.timeout(45_000),
         });
-        const data = (await response.json().catch(() => null)) as { id?: string; sdp?: string; error?: string } | null;
+        const data = (await response.json().catch(() => null)) as {
+          id?: string;
+          sdp?: string;
+          error?: string;
+        } | null;
         if (!response.ok || !data?.sdp)
           throw new SessionSetupError(data?.error || 'Não foi possível iniciar a sessão GPT-Live.');
         await pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
@@ -256,7 +337,9 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
       if (goodbyeTimerRef.current) clearTimeout(goodbyeTimerRef.current);
       dataChannelRef.current?.close();
       peerConnectionRef.current?.close();
-      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current?.getTracks().forEach((track) => {
+        track.stop();
+      });
       dataChannelRef.current = null;
       peerConnectionRef.current = null;
       streamRef.current = null;
@@ -267,27 +350,38 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
 
   const disconnect = useCallback(() => closeConnection(), [closeConnection]);
   const getMicrophoneTrack = useCallback(
-    () => peerConnectionRef.current?.getSenders().find((sender) => sender.track?.kind === 'audio')?.track ?? undefined,
+    () =>
+      peerConnectionRef.current?.getSenders().find((sender) => sender.track?.kind === 'audio')
+        ?.track ?? undefined,
     [],
   );
-  const muteMicrophone = useCallback((muted: boolean) => {
-    const track = getMicrophoneTrack();
-    if (track) track.enabled = !muted;
-    sendEvent({ type: muted ? 'session.input_audio.mute' : 'session.input_audio.unmute' });
-  }, [getMicrophoneTrack, sendEvent]);
-  const setPushToTalk = useCallback((enabled: boolean) => muteMicrophone(enabled), [muteMicrophone]);
+  const muteMicrophone = useCallback(
+    (muted: boolean) => {
+      const track = getMicrophoneTrack();
+      if (track) track.enabled = !muted;
+      sendEvent({ type: muted ? 'session.input_audio.mute' : 'session.input_audio.unmute' });
+    },
+    [getMicrophoneTrack, sendEvent],
+  );
+  const setPushToTalk = useCallback(
+    (enabled: boolean) => muteMicrophone(enabled),
+    [muteMicrophone],
+  );
   const interrupt = useCallback(() => {}, []);
-  const sendUserText = useCallback((text: string) => {
-    const id = `live-typed-${crypto.randomUUID()}`;
-    inputTextRef.current.set(id, text);
-    inputRowsRef.current.add(id);
-    addTranscriptMessage(id, 'user', text);
-    sendEvent({
-      type: 'session.thinking.append',
-      delegation_id: null,
-      content: `A pessoa digitou: "${text}". Responda em voz alta agora.`,
-    });
-  }, [addTranscriptMessage, sendEvent]);
+  const sendUserText = useCallback(
+    (text: string) => {
+      const id = `live-typed-${crypto.randomUUID()}`;
+      inputTextRef.current.set(id, text);
+      inputRowsRef.current.add(id);
+      addTranscriptMessage(id, 'user', text);
+      sendEvent({
+        type: 'session.thinking.append',
+        delegation_id: null,
+        content: `A pessoa digitou: "${text}". Responda em voz alta agora.`,
+      });
+    },
+    [addTranscriptMessage, sendEvent],
+  );
 
   return {
     status,

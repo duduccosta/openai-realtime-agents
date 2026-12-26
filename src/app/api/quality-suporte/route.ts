@@ -13,12 +13,12 @@ const latestRequests = new Map<string, number>();
 const requestTimes = new Map<string, number[]>();
 const MAX_REQUESTS_PER_MINUTE = 20;
 
-function hermesUrl() {
-  const base = process.env.HERMES_BASE_URL?.trim().replace(/\/$/, '');
+function backendAgentUrl() {
+  const base = process.env.BACKEND_AGENT_BASE_URL?.trim().replace(/\/$/, '');
   if (!base) return null;
-  if (process.env.HERMES_ENDPOINT?.trim()) return process.env.HERMES_ENDPOINT.trim();
+  if (process.env.BACKEND_AGENT_ENDPOINT?.trim()) return process.env.BACKEND_AGENT_ENDPOINT.trim();
   const path = base.endsWith('/v1') ? '/chat/completions' : '/v1/chat/completions';
-  const profile = process.env.HERMES_PROFILE?.trim();
+  const profile = process.env.BACKEND_AGENT_PROFILE?.trim();
   return profile ? `${base}/p/${encodeURIComponent(profile)}${path}` : `${base}${path}`;
 }
 
@@ -67,7 +67,7 @@ function textFromContent(value: unknown): string | null {
   return text || null;
 }
 
-function extractHermesAnswer(data: unknown): string | null {
+function extractBackendAgentAnswer(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   const value = data as {
     answer?: unknown;
@@ -155,11 +155,11 @@ export async function POST(request: NextRequest) {
   if (requestDecision.decision !== 'permitido')
     return safeError(400, requestDecision.message, requestDecision);
 
-  const bridgeUrl = process.env.HERMES_BRIDGE_URL?.trim();
-  const bridgeKey = process.env.HERMES_BRIDGE_API_KEY?.trim();
-  const url = hermesUrl();
-  const apiKey = process.env.HERMES_API_KEY?.trim();
-  const agentId = process.env.HERMES_AGENT_ID?.trim();
+  const bridgeUrl = process.env.BACKEND_AGENT_BRIDGE_URL?.trim();
+  const bridgeKey = process.env.BACKEND_AGENT_BRIDGE_API_KEY?.trim();
+  const url = backendAgentUrl();
+  const apiKey = process.env.BACKEND_AGENT_API_KEY?.trim();
+  const agentId = process.env.BACKEND_AGENT_ID?.trim();
   if ((!bridgeUrl || !bridgeKey) && (!url || !apiKey || !agentId)) {
     const security = {
       decision: 'indisponivel' as const,
@@ -173,7 +173,7 @@ export async function POST(request: NextRequest) {
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(),
-    Number(process.env.HERMES_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS,
+    Number(process.env.BACKEND_AGENT_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS,
   );
   try {
     const bridgeAnswer =
@@ -212,7 +212,7 @@ export async function POST(request: NextRequest) {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
-        'X-Hermes-Session-Id': sessionId,
+        'X-Backend-Agent-Session-Id': sessionId,
       },
       body: JSON.stringify({
         model: agentId,
@@ -247,7 +247,7 @@ export async function POST(request: NextRequest) {
         reason: 'especialista_indisponivel',
         message: 'Consulta substituída por uma solicitação mais recente.',
       });
-    const answer = extractHermesAnswer(data);
+    const answer = extractBackendAgentAnswer(data);
     const responseDecision = validateQualitySupportResponse(answer);
     const audit = safeAuditEvent(responseDecision, 'consulta_tecnica', performance.now() - started);
     if (responseDecision.decision !== 'permitido') {

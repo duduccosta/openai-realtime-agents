@@ -7,7 +7,7 @@ const qualitySuporteVoice = process.env.NEXT_PUBLIC_QUALITY_SUPPORT_VOICE || 'ma
 const consultarConhecimento = tool({
   name: 'consultarConhecimento',
   description:
-    'Consulta Hermes usando documentação e código interno do Quality Gestão (GestaoWeb, AppSocio).',
+    'Consulta Backend Agent usando documentação e código interno do Quality Gestão (GestaoWeb, AppSocio).',
   parameters: {
     type: 'object',
     properties: { pergunta: { type: 'string', description: 'Dúvida atual do usuário.' } },

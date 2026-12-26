@@ -6,11 +6,11 @@
 
 ## Conclusão
 
-A migração é tecnicamente viável e recomendada. LiveKit resolve transporte realtime, salas, autenticação, dispatch de agentes, telephony SIP, Webhooks e distribuição de carga. Hermes continua como camada de conhecimento do Quality Gestão.
+A migração é tecnicamente viável e recomendada. LiveKit resolve transporte realtime, salas, autenticação, dispatch de agentes, telephony SIP, Webhooks e distribuição de carga. Backend Agent continua como camada de conhecimento do Quality Gestão.
 
 Não é uma troca direta de biblioteca. O transporte atual é OpenAI Realtime WebRTC direto no navegador; no LiveKit, o navegador ou telefone entra em uma sala, e um Agent Server atende a sessão.
 
-Recomendação: migrar em etapas, começando por LiveKit Cloud ou um ambiente self-hosted de POC. Preservar OpenAI Realtime inicialmente dentro do LiveKit Agents reduz risco. SIP entra depois que o fluxo browser + Hermes estiver validado.
+Recomendação: migrar em etapas, começando por LiveKit Cloud ou um ambiente self-hosted de POC. Preservar OpenAI Realtime inicialmente dentro do LiveKit Agents reduz risco. SIP entra depois que o fluxo browser + Backend Agent estiver validado.
 
 ## Fontes analisadas
 
@@ -30,7 +30,7 @@ Browser
   -> RealtimeAgent no cliente
   -> consultarConhecimento
   -> /api/quality-suporte
-  -> Hermes quality-suporte
+  -> Backend Agent quality-suporte
   -> Git/documentação QualityGestao
 ```
 
@@ -40,7 +40,7 @@ Componentes atuais relevantes:
 - `/api/session` cria o segredo efêmero OpenAI Realtime.
 - `qualitySuporteAgent` roda no browser através do Agents SDK.
 - `consultarConhecimento` chama `/api/quality-suporte`.
-- Hermes consulta o checkout Git read-only através do MCP `quality_repo`.
+- Backend Agent consulta o checkout Git read-only através do MCP `quality_repo`.
 - Guardrails bloqueiam código-fonte, SQL, comandos, credenciais, infraestrutura e dados de outros clientes.
 
 Limitações atuais:
@@ -58,7 +58,7 @@ flowchart LR
   P[Telefone SIP] --> SIP[LiveKit SIP Service]
   SIP --> LK
   LK --> A[Quality Gestão Agent Server]
-  A --> H[Hermes quality-suporte]
+  A --> H[Backend Agent quality-suporte]
   H --> G[Git + documentação QualityGestao]
   A --> HR[Guardrails e políticas]
 ```
@@ -69,7 +69,7 @@ Fluxo:
 2. LiveKit faz o dispatch do agente `quality-suporte`.
 3. O Agent Server cria um `AgentSession`.
 4. O agente executa `consultarConhecimento` server-side.
-5. Hermes usa Git/documentação read-only.
+5. Backend Agent usa Git/documentação read-only.
 6. A resposta passa pelos guardrails antes de chegar ao cliente.
 
 ## O que LiveKit entrega
@@ -134,11 +134,11 @@ Depois, podemos comparar:
 - Manter OpenAI Realtime como modelo.
 - Medir latência até primeira resposta e taxa de interrupção correta.
 
-### Fase 1 — Hermes e guardrails
+### Fase 1 — Backend Agent e guardrails
 
 - Mover `consultarConhecimento` para o Agent Server.
-- Manter Hermes atrás de endpoint server-side.
-- Enviar `X-Hermes-Session-Id` por cliente.
+- Manter Backend Agent atrás de endpoint server-side.
+- Enviar `X-Backend-Agent-Session-Id` por cliente.
 - Manter `quality_repo` somente leitura.
 - Bloquear código, SQL, comandos, credenciais, tokens, infraestrutura e dados de outros clientes.
 - Adicionar testes de prompt injection, vazamento de código e resposta insegura.
@@ -204,7 +204,7 @@ A voz passa a ser controlada no AgentSession/TTS. Avaliar `marin`, `cedar` e pro
 
 ### Guardrails
 
-Prompt não é controle suficiente. O Agent Server deve limitar ferramentas, validar argumentos e filtrar respostas. Hermes deve continuar sem terminal, escrita, SQL administrativo e acesso a dados de clientes.
+Prompt não é controle suficiente. O Agent Server deve limitar ferramentas, validar argumentos e filtrar respostas. Backend Agent deve continuar sem terminal, escrita, SQL administrativo e acesso a dados de clientes.
 
 ### SIP e rede
 
@@ -219,8 +219,8 @@ Redis, TURN, SIP, Egress, Ingress, observabilidade e atualizações viram servi�
 - Browser entra em uma sala LiveKit com JWT curto.
 - Agent Server registra e recebe o job.
 - Agente fala com o cliente e encerra a sessão corretamente.
-- `consultarConhecimento` chama Hermes server-side.
-- Hermes responde com documentação/Git read-only.
+- `consultarConhecimento` chama Backend Agent server-side.
+- Backend Agent responde com documentação/Git read-only.
 - Pedido de código, SQL, comando ou credencial é recusado.
 - Resposta insegura é bloqueada antes do áudio.
 - Interrupções e push-to-talk funcionam.
@@ -234,7 +234,7 @@ Redis, TURN, SIP, Egress, Ingress, observabilidade e atualizações viram servi�
 Migrar de forma incremental:
 
 1. LiveKit Agents + OpenAI RealtimeModel.
-2. Hermes e guardrails server-side.
+2. Backend Agent e guardrails server-side.
 3. Frontend LiveKit.
 4. SIP inbound.
 5. SIP outbound e transferência humana.
