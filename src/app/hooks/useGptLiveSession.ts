@@ -176,6 +176,16 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
     (event: any) => {
       logServerEvent(event);
       const type = event?.type;
+      if (type === 'session.started') {
+        sendEvent({
+          type: 'session.commentary.append',
+          event_id: crypto.randomUUID(),
+          delegation_id: null,
+          content:
+            'A sessão acabou de conectar. Faça imediatamente a saudação inicial ao cliente, seguindo as instruções desta sessão.',
+        });
+        return;
+      }
       if (type === 'session.input_transcript.delta') {
         const now = Date.now();
         const id =
@@ -310,10 +320,10 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
         } | null;
         if (!response.ok || !data?.sdp)
           throw new SessionSetupError(data?.error || 'Não foi possível iniciar a sessão GPT-Live.');
-        await pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
         peerConnectionRef.current = pc;
         dataChannelRef.current = channel;
         streamRef.current = stream;
+        await pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
         sessionIdRef.current = data.id || crypto.randomUUID();
         updateStatus('CONNECTED');
       } catch (error) {
