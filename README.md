@@ -1,6 +1,6 @@
 # Realtime API Agents Demo
 
-This is a demonstration of more advanced patterns for voice agents, using the OpenAI Realtime API and the OpenAI Agents SDK.
+This fork supports two voice transports: GPT-Live and the existing OpenAI Realtime API with the OpenAI Agents SDK.
 
 For an offline example, run `npm run dev` after installing dependencies and open [Speaker and wake phrase](http://localhost:3000/input-gate). Try simulated speaker matching, manual confirmation and separate approval for each note without a microphone or API key. [See how to connect local detectors to a Realtime agent](src/app/input-gate/README.md).
 
@@ -26,56 +26,85 @@ There are two main patterns demonstrated:
 
 1. Install Node.js 22.x (at least 22.13) or Node.js 24 or later and run `npm ci`. Run `npm test` for offline checks with mocked API responses.
 2. Copy [.env.sample](.env.sample) to `.env` and set `OPENAI_API_KEY` for your project, or export it in your shell. Keep your key on the server.
-3. Run `npm run dev` and open [localhost:3000](http://localhost:3000). Choose a scenario and starting agent. The default scenario is **Quality Suporte** (`qualitySuporte`).
+3. Run `npm run dev` and open [localhost:3000](http://localhost:3000). Choose a scenario and starting agent. The default scenario is configured by the application.
 4. Review the model IDs and [pricing](https://developers.openai.com/api/docs/pricing), then click **Connect**. This starts local recording and, by default, a billable greeting. Transcription and Responses calls also incur charges.
 
 Browsers block microphone access over plain HTTP on a LAN IP address. Use `localhost` on the machine running the demo. For another device, serve the demo over HTTPS with a certificate that device trusts.
 
-The browser sends a same-origin POST to `/api/session`. The route requires a matching `Origin` header and rejects expired client secrets. If you run behind a reverse proxy, preserve the public host, port and protocol.
+In Realtime mode, the browser sends a same-origin POST to `/api/session`, which rejects expired client secrets. In GPT-Live mode, it sends the WebRTC offer to `/api/live/session`. Both routes require a matching `Origin` header. If you run behind a reverse proxy, preserve the public host, port and protocol.
 
-Keep the demo local or protect both API routes with authentication and rate limits before deployment.
+Keep the demo local or protect the paid API routes with authentication and rate limits before deployment.
 
-### Quality Suporte + Hermes
+### GPT-Live quick start
 
-The `qualitySuporte` scenario sends customer questions to Hermes only through the server route
-`/api/quality-suporte`. Hermes credentials never reach the browser. The route sends a read-only
-support policy, forwards only the question plus optional version/module/screen context, and blocks
-responses containing code, SQL, commands, credentials, internal infrastructure, or other customer data.
+GPT-Live provides the voice conversation while the application delegates research and other backend work to a server-side adapter. The frontend keeps the same transcript panel, event log, audio playback, local recording, and safety policy surfaces.
 
-Configure a dedicated Hermes service/API key in the server `.env`:
+1. Install dependencies with `npm ci`. You need an OpenAI project with access to `gpt-live-1.2` and a browser with microphone access.
+2. Copy [.env.sample](.env.sample) to `.env`. Keep the API key server-side and set:
 
-```bash
-HERMES_BASE_URL=http://100.72.30.147:18642
-HERMES_PROFILE=quality-suporte
-HERMES_ENDPOINT=http://100.72.30.147:18642/p/quality-suporte/v1/chat/completions
-HERMES_API_KEY=<dedicated-key>
-HERMES_AGENT_ID=quality-suporte
-HERMES_TIMEOUT_MS=20000
+   ```dotenv
+   OPENAI_API_KEY=your_openai_api_key
+   OPENAI_VOICE_API=gpt-live
+   OPENAI_LIVE_MODEL=gpt-live-1.2
+   OPENAI_REALTIME_MODEL=gpt-realtime-2.1
+   ```
+
+3. Start the application:
+
+   ```bash
+   npm run dev
+   ```
+
+4. Open [localhost:3000](http://localhost:3000), allow the microphone, and click **Connect**. Confirm the footer shows `Voice gpt-live-1.2`.
+5. Ask a question by voice or text. The client sends a delegation event to the server adapter, waits for its verified result, and appends that result to the live conversation.
+
+The root project contains the complete integration. The separate GPT-Live POC is not required. Restart the server after changing `OPENAI_VOICE_API` or any model setting.
+
+#### Verify the active configuration
+
+Open [the health endpoint](http://localhost:3000/api/health), or run:
+
+```powershell
+Invoke-RestMethod http://localhost:3000/api/health | ConvertTo-Json -Depth 3
 ```
 
-Hermes gateway expects `Authorization: Bearer <API_SERVER_KEY>`. On the Hermes VPS, generate a key with
-`openssl rand -hex 32`, set it as `API_SERVER_KEY` in the gateway/container environment, restart Hermes,
-then copy the same value to `HERMES_API_KEY` in this app's server `.env`. Keep `HERMES_AGENT_ID` equal to
-the customer-support agent ID configured in Hermes. If Hermes runs behind Docker Compose, update its
-Compose `environment`/`.env` and recreate only the Hermes service. Never put this key in `NEXT_PUBLIC_*`,
-client code, commits, or chat.
+The response should contain `voiceApi: "gpt-live"` and `models.live: "gpt-live-1.2"`. This confirms configuration; use a real question to verify the backend adapter and its knowledge source.
 
-Create a dedicated Hermes customer-support profile for this key. Disable terminal, shell, SQL, file-write,
-administrative, financial, and unrestricted network tools for that profile. API keys on this gateway are
-listener-level credentials; the no-tools profile and this app's server-side response filter are both required
-to keep a source-aware Hermes deployment within customer-support scope.
+#### Switch back to Realtime
 
-The public host serves the Hermes dashboard and redirects `/v1/*` to login. Use the NetBird API listener
-and the profile prefix `/p/quality-suporte/v1/chat/completions`; the route sends a per-client
-`X-Hermes-Session-Id` so Hermes can retain conversation context without sharing memory between customers.
+Set the transport, restart Next.js, and reload the page:
 
-The voice is configured with `NEXT_PUBLIC_QUALITY_SUPPORT_VOICE` in `.env`. Use `marin` or `cedar`, restart
-the dev server, and test again. Voice selection changes timbre and delivery; Brazilian Portuguese pronunciation
-comes from the agent instructions and can vary by voice.
+```dotenv
+OPENAI_VOICE_API=realtime
+OPENAI_REALTIME_MODEL=gpt-realtime-2.1
+```
 
-Run `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` to check a change. The type check uses TypeScript 7.
+Realtime uses `/api/session` and the Agents SDK. GPT-Live uses `/api/live/session` and client delegation. Switching is explicit; a failed GPT-Live connection does not silently fall back to Realtime. An unset or unknown transport value selects Realtime.
 
-Biome checks lint rules, formatting, and import order with `npm run lint`. Run `npm run format` to format files or `npm run lint:fix` to also organize imports and apply safe lint fixes.
+#### Conversation and session behavior
+
+- Research stays server-side. Do not expose backend credentials in browser code or `NEXT_PUBLIC_*` variables.
+- The transcript groups streaming deltas into chat messages by turn instead of rendering one row per spoken word.
+- The assistant asks whether the user needs more help after completing an interaction. The client closes the paid voice session only after the complete configured goodbye is spoken.
+- Silence does not pause billing automatically. Disconnect when finished, or implement an application-specific idle policy after measuring reconnect latency and cost.
+
+#### Current limitations
+
+- GPT-Live is enabled for the default support voice flow. Other agent scenarios continue to use Realtime.
+- Realtime-only addressed speech and manual audio-buffer controls do not have identical GPT-Live behavior.
+- GPT-Live output is streamed directly to the browser. Apply server-side policy checks to backend results before appending them to the session.
+
+Implementation: [GPT-Live session endpoint](src/app/api/live/session/route.ts), [browser adapter](src/app/hooks/useGptLiveSession.ts), [model settings](src/app/lib/models.ts), and [health endpoint](src/app/api/health/route.ts).
+
+### Server-side knowledge integration
+
+The voice client sends research requests to a same-origin server route. The server owns backend credentials, forwards only the minimum conversation context needed for the current question, and applies request and response policy checks before returning a result to the voice session.
+
+Configure the backend adapter in the server `.env`. Exact variable names and endpoint depend on the adapter implementation. Keep credentials out of client code, commits, and `NEXT_PUBLIC_*` variables. Disable shell, SQL write access, file writes, administrative actions, and unrestricted network access unless the application explicitly requires them.
+
+The adapter should expose a read-only research capability, preserve a per-session conversation ID, and return concise functional guidance. If the source does not provide enough evidence, return an explicit uncertainty response and escalate rather than inventing a procedure.
+
+Run `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` to check a change.
 
 ### Choosing models
 
@@ -86,20 +115,22 @@ The [defaults](src/app/lib/models.ts) work with just an API key if your project 
 | `OPENAI_VOICE_API`           | `realtime`            | Voice transport: `realtime` or `gpt-live`         |
 | `OPENAI_REALTIME_MODEL`      | `gpt-realtime-2.1`    | Voice conversations in Realtime mode             |
 | `OPENAI_LIVE_MODEL`          | `gpt-live-1.2`        | Voice conversations in GPT-Live mode             |
-| `OPENAI_TRANSCRIPTION_MODEL` | `gpt-live-transcribe` | Input transcripts                                 |
+| `OPENAI_TRANSCRIPTION_MODEL` | `gpt-live-transcribe` | Realtime input transcripts; GPT-Live emits its own transcript events |
 | `OPENAI_SUPERVISOR_MODEL`    | `gpt-6-luna`          | Chat-Supervisor replies and optional web searches |
-| `OPENAI_GUARDRAIL_MODEL`     | `gpt-6-luna`          | Structured output checks in every scenario        |
+| `OPENAI_GUARDRAIL_MODEL`     | `gpt-6-luna`          | Realtime SDK output classifier                    |
 | `OPENAI_RETURNS_MODEL`       | `gpt-6.2-sol`         | Retail eligibility decisions                      |
 
 If a request fails, check project access, [model capabilities](https://developers.openai.com/api/docs/models) and the [shutdown schedule](https://developers.openai.com/api/docs/deprecations). The supervisor needs function calling and the guardrail needs structured outputs.
 
 The [server](src/app/api/session/route.ts) mints a short-lived client secret. The browser checks the model settings against the ones shown before connecting, then passes the secret to the Agents SDK for WebRTC. This is a speech-to-speech session. By default, voice activity detection starts replies automatically. [Standalone live transcription sessions](https://developers.openai.com/api/docs/guides/realtime-transcription) require manual commits.
 
-Set `OPENAI_VOICE_API=gpt-live` to use GPT-Live. The browser connects through `/api/live/session`, keeps the same frontend transcript and guardrails, and delegates Quality Suporte research to `/api/quality-suporte` and Hermes. Set `OPENAI_VOICE_API=realtime` to restore the Agents SDK Realtime transport. Restart the server after changing the mode.
+See [GPT-Live quick start](#gpt-live-quick-start) for transport selection, verification, and differences from Realtime.
 
-Quality Suporte asks `Posso ajudar em mais alguma coisa?` after completing an interaction. When the customer declines further help, it says `Atendimento encerrado. Tenha um bom dia!` and the browser closes the paid voice session automatically.
+The voice flow asks whether the user needs more help after completing an interaction, then closes the paid voice session after the configured final goodbye.
 
 ### Choosing when the agent speaks
+
+The controls below describe the Realtime transport. See [GPT-Live limitations](#current-limitations-and-troubleshooting) before using them in GPT-Live mode.
 
 - **Push to talk** keeps the microphone muted until you hold **Talk** with a pointer, Space or Enter. Release to send the turn. You can change this before connecting or during an ordinary call. The setting survives handoffs and reconnects.
 - **Only reply when addressed** starts the call quietly. With push to talk off, select it before connecting. Try “Sam, did you order dinner?” followed by “Hey GPT, can you help me with my bill?” The agent should ignore the first turn and answer the second. You can answer a follow-up question without repeating “Hey GPT.” Typed messages still work.
@@ -286,7 +317,7 @@ sequenceDiagram
 
 ## Output Guardrails
 
-The [output guardrail](src/app/agentConfigs/guardrails.ts) uses a strict classification schema. It runs alongside the audio stream, so a listener may hear some speech before an interruption. On a rejection, the SDK interrupts the response and sends corrective feedback. The [history handler](src/app/hooks/useHandleSessionHistory.ts) uses the event's item ID to mark the affected message. A failed or incomplete classification disconnects the demo and shows an error.
+In Realtime mode, the [output guardrail](src/app/agentConfigs/guardrails.ts) uses a strict classification schema. It runs alongside the audio stream, so a listener may hear some speech before an interruption. On a rejection, the SDK interrupts the response and sends corrective feedback. The [history handler](src/app/hooks/useHandleSessionHistory.ts) uses the event's item ID to mark the affected message. A failed or incomplete classification disconnects the demo and shows an error. GPT-Live uses the configured support instructions and server-side request/response checks; it does not attach this SDK classifier.
 
 ## Navigating the UI
 
