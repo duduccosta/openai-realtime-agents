@@ -148,15 +148,7 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
       if (handledDelegationsRef.current.has(delegationId)) return;
       handledDelegationsRef.current.add(delegationId);
       const question = [...inputTextRef.current.values()].at(-1)?.trim() || '';
-      if (!question) {
-        sendEvent({
-          type: 'session.commentary.append',
-          event_id: crypto.randomUUID(),
-          delegation_id: delegationId,
-          content: 'Não consegui ouvir a pergunta inteira. Pode repetir, por favor?',
-        });
-        return;
-      }
+      if (!question) return;
       if (backendAgentInFlightRef.current) {
         if (/^(ok|okay|certo|tá|ta|sim|uhum|entendi|beleza)[.! ]*$/i.test(question)) return;
         pendingBackendAgentRef.current = { delegationId, question };
