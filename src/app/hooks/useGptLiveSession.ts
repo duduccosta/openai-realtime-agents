@@ -46,6 +46,7 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
   const historyRef = useRef<string[]>([]);
   const backendAgentInFlightRef = useRef(false);
   const backendAgentAbortRef = useRef<AbortController | null>(null);
+  const activeBackendQuestionRef = useRef('');
   const pendingBackendAgentRef = useRef<{ delegationId: string; question: string } | null>(null);
   const handledDelegationsRef = useRef(new Set<string>());
   const goodbyeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -68,6 +69,7 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
     dataChannelRef.current?.close();
     backendAgentAbortRef.current?.abort();
     backendAgentAbortRef.current = null;
+    activeBackendQuestionRef.current = '';
     pendingBackendAgentRef.current = null;
     peerConnectionRef.current?.close();
     streamRef.current?.getTracks().forEach((track) => {
@@ -145,21 +147,25 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
 
   const queueBackendAgent = useCallback(
     (delegationId: string, questionOverride?: string) => {
-      if (handledDelegationsRef.current.has(delegationId)) return;
-      handledDelegationsRef.current.add(delegationId);
       const question = questionOverride ?? [...inputTextRef.current.values()].at(-1)?.trim() ?? '';
+      if (handledDelegationsRef.current.has(delegationId)) return;
       if (!question) return;
+      handledDelegationsRef.current.add(delegationId);
       if (backendAgentInFlightRef.current) {
-        if (/^(ok|okay|certo|tá|ta|sim|uhum|entendi|beleza)[.! ]*$/i.test(question)) return;
-        pendingBackendAgentRef.current = { delegationId, question };
+        pendingBackendAgentRef.current = {
+          delegationId,
+          question: `${activeBackendQuestionRef.current}\n\nContexto adicional informado pelo cliente: ${question}`,
+        };
         return;
       }
       backendAgentInFlightRef.current = true;
+      activeBackendQuestionRef.current = question;
       const controller = new AbortController();
       backendAgentAbortRef.current = controller;
       void queryBackendAgent(delegationId, question, controller.signal).finally(() => {
         if (backendAgentAbortRef.current === controller) backendAgentAbortRef.current = null;
         backendAgentInFlightRef.current = false;
+        activeBackendQuestionRef.current = '';
         const pending = pendingBackendAgentRef.current;
         pendingBackendAgentRef.current = null;
         if (pending) {

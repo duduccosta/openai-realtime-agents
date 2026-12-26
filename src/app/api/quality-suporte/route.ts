@@ -160,6 +160,8 @@ export async function POST(request: NextRequest) {
   const url = backendAgentUrl();
   const apiKey = process.env.BACKEND_AGENT_API_KEY?.trim();
   const agentId = process.env.BACKEND_AGENT_ID?.trim();
+  const sessionHeader =
+    process.env.BACKEND_AGENT_SESSION_HEADER?.trim() || 'X-Backend-Agent-Session-Id';
   if ((!bridgeUrl || !bridgeKey) && (!url || !apiKey || !agentId)) {
     const security = {
       decision: 'indisponivel' as const,
@@ -212,7 +214,7 @@ export async function POST(request: NextRequest) {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
-        'X-Backend-Agent-Session-Id': sessionId,
+        [sessionHeader]: sessionId,
       },
       body: JSON.stringify({
         model: agentId,
