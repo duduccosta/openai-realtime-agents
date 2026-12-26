@@ -10,7 +10,8 @@
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "test:seguranca": "tsx --test tests/qualitySupportSecurity.test.ts"
   },
   "dependencies": {
     "@openai/agents": "^0.25.0",

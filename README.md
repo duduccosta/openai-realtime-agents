@@ -26,7 +26,7 @@ There are two main patterns demonstrated:
 
 1. Install Node.js 22.x (at least 22.13) or Node.js 24 or later and run `npm ci`. Run `npm test` for offline checks with mocked API responses.
 2. Copy [.env.sample](.env.sample) to `.env` and set `OPENAI_API_KEY` for your project, or export it in your shell. Keep your key on the server.
-3. Run `npm run dev` and open [localhost:3000](http://localhost:3000). Choose a scenario and starting agent. The default scenario is **Chat supervisor** (`chatSupervisor`).
+3. Run `npm run dev` and open [localhost:3000](http://localhost:3000). Choose a scenario and starting agent. The default scenario is **Quality Suporte** (`qualitySuporte`).
 4. Review the model IDs and [pricing](https://developers.openai.com/api/docs/pricing), then click **Connect**. This starts local recording and, by default, a billable greeting. Transcription and Responses calls also incur charges.
 
 Browsers block microphone access over plain HTTP on a LAN IP address. Use `localhost` on the machine running the demo. For another device, serve the demo over HTTPS with a certificate that device trusts.
@@ -34,6 +34,44 @@ Browsers block microphone access over plain HTTP on a LAN IP address. Use `local
 The browser sends a same-origin POST to `/api/session`. The route requires a matching `Origin` header and rejects expired client secrets. If you run behind a reverse proxy, preserve the public host, port and protocol.
 
 Keep the demo local or protect both API routes with authentication and rate limits before deployment.
+
+### Quality Suporte + Hermes
+
+The `qualitySuporte` scenario sends customer questions to Hermes only through the server route
+`/api/quality-suporte`. Hermes credentials never reach the browser. The route sends a read-only
+support policy, forwards only the question plus optional version/module/screen context, and blocks
+responses containing code, SQL, commands, credentials, internal infrastructure, or other customer data.
+
+Configure a dedicated Hermes service/API key in the server `.env`:
+
+```bash
+HERMES_BASE_URL=http://100.72.30.147:18642
+HERMES_PROFILE=quality-suporte
+HERMES_ENDPOINT=http://100.72.30.147:18642/p/quality-suporte/v1/chat/completions
+HERMES_API_KEY=<dedicated-key>
+HERMES_AGENT_ID=quality-suporte
+HERMES_TIMEOUT_MS=20000
+```
+
+Hermes gateway expects `Authorization: Bearer <API_SERVER_KEY>`. On the Hermes VPS, generate a key with
+`openssl rand -hex 32`, set it as `API_SERVER_KEY` in the gateway/container environment, restart Hermes,
+then copy the same value to `HERMES_API_KEY` in this app's server `.env`. Keep `HERMES_AGENT_ID` equal to
+the customer-support agent ID configured in Hermes. If Hermes runs behind Docker Compose, update its
+Compose `environment`/`.env` and recreate only the Hermes service. Never put this key in `NEXT_PUBLIC_*`,
+client code, commits, or chat.
+
+Create a dedicated Hermes customer-support profile for this key. Disable terminal, shell, SQL, file-write,
+administrative, financial, and unrestricted network tools for that profile. API keys on this gateway are
+listener-level credentials; the no-tools profile and this app's server-side response filter are both required
+to keep a source-aware Hermes deployment within customer-support scope.
+
+The public host serves the Hermes dashboard and redirects `/v1/*` to login. Use the NetBird API listener
+and the profile prefix `/p/quality-suporte/v1/chat/completions`; the route sends a per-client
+`X-Hermes-Session-Id` so Hermes can retain conversation context without sharing memory between customers.
+
+The voice is configured with `NEXT_PUBLIC_QUALITY_SUPPORT_VOICE` in `.env`. Use `marin` or `cedar`, restart
+the dev server, and test again. Voice selection changes timbre and delivery; Brazilian Portuguese pronunciation
+comes from the agent instructions and can vary by voice.
 
 Run `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` to check a change. The type check uses TypeScript 7.
 
@@ -45,7 +83,9 @@ The [defaults](src/app/lib/models.ts) work with just an API key if your project 
 
 | Optional setting             | Default               | Used for                                          |
 | ---------------------------- | --------------------- | ------------------------------------------------- |
-| `OPENAI_REALTIME_MODEL`      | `gpt-realtime-2.1`    | Voice conversations                               |
+| `OPENAI_VOICE_API`           | `realtime`            | Voice transport: `realtime` or `gpt-live`         |
+| `OPENAI_REALTIME_MODEL`      | `gpt-realtime-2.1`    | Voice conversations in Realtime mode             |
+| `OPENAI_LIVE_MODEL`          | `gpt-live-1.2`        | Voice conversations in GPT-Live mode             |
 | `OPENAI_TRANSCRIPTION_MODEL` | `gpt-live-transcribe` | Input transcripts                                 |
 | `OPENAI_SUPERVISOR_MODEL`    | `gpt-6-luna`          | Chat-Supervisor replies and optional web searches |
 | `OPENAI_GUARDRAIL_MODEL`     | `gpt-6-luna`          | Structured output checks in every scenario        |
@@ -54,6 +94,10 @@ The [defaults](src/app/lib/models.ts) work with just an API key if your project 
 If a request fails, check project access, [model capabilities](https://developers.openai.com/api/docs/models) and the [shutdown schedule](https://developers.openai.com/api/docs/deprecations). The supervisor needs function calling and the guardrail needs structured outputs.
 
 The [server](src/app/api/session/route.ts) mints a short-lived client secret. The browser checks the model settings against the ones shown before connecting, then passes the secret to the Agents SDK for WebRTC. This is a speech-to-speech session. By default, voice activity detection starts replies automatically. [Standalone live transcription sessions](https://developers.openai.com/api/docs/guides/realtime-transcription) require manual commits.
+
+Set `OPENAI_VOICE_API=gpt-live` to use GPT-Live. The browser connects through `/api/live/session`, keeps the same frontend transcript and guardrails, and delegates Quality Suporte research to `/api/quality-suporte` and Hermes. Set `OPENAI_VOICE_API=realtime` to restore the Agents SDK Realtime transport. Restart the server after changing the mode.
+
+Quality Suporte asks `Posso ajudar em mais alguma coisa?` after completing an interaction. When the customer declines further help, it says `Atendimento encerrado. Tenha um bom dia!` and the browser closes the paid voice session automatically.
 
 ### Choosing when the agent speaks
 

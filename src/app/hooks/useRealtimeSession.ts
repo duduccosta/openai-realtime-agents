@@ -11,7 +11,13 @@ import { useEvent } from '../contexts/EventContext';
 import { AddressedSpeechTransport } from '../lib/addressedSpeech';
 import { applyCodecPreferences } from '../lib/codecUtils';
 import type { Models } from '../lib/models';
-import { fetchEphemeralKey, realtimeOptions, setTurnMode, type VoiceMode } from '../lib/realtime';
+import {
+  fetchEphemeralKey,
+  isSessionEndText,
+  realtimeOptions,
+  setTurnMode,
+  type VoiceMode,
+} from '../lib/realtime';
 import type { SessionStatus } from '../types';
 import { useHandleSessionHistory } from './useHandleSessionHistory';
 
@@ -190,6 +196,18 @@ export function useRealtimeSession(callbacks: RealtimeSessionCallbacks = {}) {
             (item: { type: string }) => item.type === 'message',
           );
           if (searchId && reply?.id) historyHandlers.citeTranscriptMessage(searchId, reply.id);
+        }
+        if (
+          event.type === 'response.output_audio_transcript.done' &&
+          isSessionEndText(event.transcript || '')
+        ) {
+          setTimeout(() => {
+            if (sessionRef.current !== session) return;
+            searchTurn.reset();
+            sessionRef.current = null;
+            session.close();
+            updateStatus('DISCONNECTED');
+          }, 1200);
         }
         handleTransportEvent(event);
       });

@@ -2,11 +2,12 @@
 
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
-import { type ChangeEvent, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { defaultAgentSetKey, getAgentSets } from '@/app/agentConfigs';
 import { chatSupervisorCompanyName } from '@/app/agentConfigs/chatSupervisor';
 import { customerServiceRetailCompanyName } from '@/app/agentConfigs/customerServiceRetail';
+import { qualitySuporteCompanyName } from '@/app/agentConfigs/qualitySuporte';
 import { createModerationGuardrail } from '@/app/agentConfigs/guardrails';
 import { useEvent } from '@/app/contexts/EventContext';
 import { useTranscript } from '@/app/contexts/TranscriptContext';
@@ -15,8 +16,9 @@ import Events from './components/Events';
 import Select from './components/Select';
 import Transcript from './components/Transcript';
 import useAudioDownload from './hooks/useAudioDownload';
+import { useGptLiveSession } from './hooks/useGptLiveSession';
 import { useRealtimeSession } from './hooks/useRealtimeSession';
-import type { Models } from './lib/models';
+import type { Models, VoiceApiMode } from './lib/models';
 import { SessionSetupError } from './lib/realtime';
 
 const connectionStatus = {
@@ -27,6 +29,7 @@ const connectionStatus = {
 
 // Only the labels change. The SDK, handoffs and URLs still use the original IDs.
 function displayName(id: string) {
+  if (id === 'qualitySuporte') return 'Quality Suporte';
   if (id === 'customerServiceRetail') return 'Retail support';
   const words = id.replace(/([a-z])([A-Z])/g, '$1 $2');
   return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase();
@@ -55,7 +58,15 @@ function useSavedToggle(key: string, initial: boolean) {
   return [value ?? initial, save, value !== undefined] as const;
 }
 
-function App({ models, webSearchEnabled }: { models: Models; webSearchEnabled: boolean }) {
+function App({
+  models,
+  voiceApi,
+  webSearchEnabled,
+}: {
+  models: Models;
+  voiceApi: VoiceApiMode;
+  webSearchEnabled: boolean;
+}) {
   const allAgentSets = getAgentSets(webSearchEnabled);
   const searchParams = useSearchParams();
 
@@ -87,6 +98,19 @@ function App({ models, webSearchEnabled }: { models: Models; webSearchEnabled: b
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
   const [connectionError, setConnectionError] = useState<string>();
 
+  const sessionCallbacks = useMemo(
+    () => ({
+      onConnectionChange: (s: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED') => {
+        if (s === 'DISCONNECTED') setIsPTTUserSpeaking(false);
+      },
+      onConnectionError: setConnectionError,
+      onAgentHandoff: setSelectedAgentName,
+    }),
+    [],
+  );
+  const realtimeSession = useRealtimeSession(sessionCallbacks);
+  const liveSession = useGptLiveSession(sessionCallbacks);
+  const activeSession = voiceApi === 'gpt-live' ? liveSession : realtimeSession;
   const {
     status: sessionStatus,
     waitingForQuiet,
@@ -98,13 +122,7 @@ function App({ models, webSearchEnabled }: { models: Models; webSearchEnabled: b
     sendUserText,
     sendEvent,
     interrupt,
-  } = useRealtimeSession({
-    onConnectionChange: (s) => {
-      if (s === 'DISCONNECTED') setIsPTTUserSpeaking(false);
-    },
-    onConnectionError: setConnectionError,
-    onAgentHandoff: setSelectedAgentName,
-  });
+  } = activeSession;
 
   const [isEventsPaneExpanded, setIsEventsPaneExpanded] = useSavedToggle('logsExpanded', true);
   const [userText, setUserText] = useState<string>('');
@@ -140,7 +158,9 @@ function App({ models, webSearchEnabled }: { models: Models; webSearchEnabled: b
     if (!preferencesReady || sessionStatus !== 'DISCONNECTED') return;
     setConnectionError(undefined);
     const companyName =
-      agentSetKey === 'customerServiceRetail'
+      agentSetKey === 'qualitySuporte'
+        ? qualitySuporteCompanyName
+        : agentSetKey === 'customerServiceRetail'
         ? customerServiceRetailCompanyName
         : agentSetKey === 'webSearch'
           ? 'Web Search'
@@ -181,8 +201,9 @@ function App({ models, webSearchEnabled }: { models: Models; webSearchEnabled: b
   };
 
   useEffect(() => {
-    if (sessionStatus === 'CONNECTED' && !onlyWhenAddressed) sendSimulatedUserMessage('hi');
-  }, [sessionStatus, onlyWhenAddressed]);
+    if (sessionStatus === 'CONNECTED' && !onlyWhenAddressed)
+      sendSimulatedUserMessage(agentSetKey === 'qualitySuporte' || agentSetKey === 'chatSupervisor' ? 'Ol\u00e1' : 'hi');
+  }, [sessionStatus, onlyWhenAddressed, agentSetKey]);
 
   const handleSendTextMessage = () => {
     if (!userText.trim()) return;
@@ -353,7 +374,7 @@ function App({ models, webSearchEnabled }: { models: Models; webSearchEnabled: b
               </a>
             </p>
             <p className='flex flex-wrap justify-center gap-x-3 wrap-anywhere max-sm:grid max-sm:grid-cols-[auto_auto] max-sm:gap-x-2 max-sm:text-left compact:flex'>
-              <span>Voice {models.realtime}</span>
+              <span>Voice {voiceApi === 'gpt-live' ? models.live : models.realtime}</span>
               <span>
                 <span className='max-[23rem]:sr-only'>Transcription</span>
                 <span className='min-[23rem]:hidden' aria-hidden>

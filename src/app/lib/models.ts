@@ -2,6 +2,7 @@
 export function getModels() {
   return {
     realtime: process.env.OPENAI_REALTIME_MODEL?.trim() || 'gpt-realtime-2.1',
+    live: process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.2',
     transcription: process.env.OPENAI_TRANSCRIPTION_MODEL?.trim() || 'gpt-live-transcribe',
     supervisor: process.env.OPENAI_SUPERVISOR_MODEL?.trim() || 'gpt-6-luna',
     guardrail: process.env.OPENAI_GUARDRAIL_MODEL?.trim() || 'gpt-6-luna',
@@ -10,3 +11,11 @@ export function getModels() {
 }
 
 export type Models = ReturnType<typeof getModels>;
+
+export type VoiceApiMode = 'realtime' | 'gpt-live';
+
+export function getVoiceApiMode(): VoiceApiMode {
+  return process.env.OPENAI_VOICE_API?.trim().toLowerCase() === 'gpt-live'
+    ? 'gpt-live'
+    : 'realtime';
+}

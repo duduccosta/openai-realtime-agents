@@ -96,3 +96,8 @@ export function extractMessageText(content: RealtimeMessageItem['content']) {
     .filter((text) => text?.trim())
     .join('\n');
 }
+
+export function isSessionEndText(text: string) {
+  const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return normalized.includes('atendimento encerrado') && normalized.includes('tenha um bom dia');
+}

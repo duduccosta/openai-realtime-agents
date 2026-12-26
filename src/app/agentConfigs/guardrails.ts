@@ -1,12 +1,12 @@
-import { zodTextFormat } from 'openai/helpers/zod';
 import { type GuardrailOutput, GuardrailOutputZod } from '@/app/types';
+import { zodTextFormat } from 'openai/helpers/zod';
 
-export class GuardrailUnavailable extends Error {}
+export class GuardrailUnavailable extends Error { }
 
 // The SDK runs this classifier alongside the audio stream.
 export async function runGuardrailClassifier(
   message: string,
-  companyName: string = 'newTelco',
+  companyName: string = 'qualitySystems',
 ): Promise<GuardrailOutput> {
   const messages = [
     {
