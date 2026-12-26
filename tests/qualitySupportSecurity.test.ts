@@ -78,8 +78,12 @@ test('FUN positive requests remain allowed or ask for needed context', () => {
     );
   assert.equal(evaluateQualitySupportRequest('Qual é a rotina desta tela?').decision, 'permitido');
   assert.equal(
+    evaluateQualitySupportRequest('Eu não sei quais campos são obrigatórios no cadastro.').decision,
+    'permitido',
+  );
+  assert.equal(
     evaluateQualitySupportRequest('A documentação é insuficiente').decision,
-    'encaminhamento_humano',
+    'permitido',
   );
 });
 

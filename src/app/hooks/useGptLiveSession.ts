@@ -144,15 +144,14 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
   );
 
   const queueBackendAgent = useCallback(
-    (delegationId: string) => {
+    (delegationId: string, questionOverride?: string) => {
       if (handledDelegationsRef.current.has(delegationId)) return;
       handledDelegationsRef.current.add(delegationId);
-      const question = [...inputTextRef.current.values()].at(-1)?.trim() || '';
+      const question = questionOverride ?? [...inputTextRef.current.values()].at(-1)?.trim() ?? '';
       if (!question) return;
       if (backendAgentInFlightRef.current) {
         if (/^(ok|okay|certo|tá|ta|sim|uhum|entendi|beleza)[.! ]*$/i.test(question)) return;
         pendingBackendAgentRef.current = { delegationId, question };
-        backendAgentAbortRef.current?.abort();
         return;
       }
       backendAgentInFlightRef.current = true;
@@ -165,7 +164,7 @@ export function useGptLiveSession(callbacks: RealtimeSessionCallbacks = {}) {
         pendingBackendAgentRef.current = null;
         if (pending) {
           handledDelegationsRef.current.delete(pending.delegationId);
-          queueBackendAgent(pending.delegationId);
+          queueBackendAgent(pending.delegationId, pending.question);
         }
       });
     },

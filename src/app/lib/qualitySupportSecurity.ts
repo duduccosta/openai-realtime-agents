@@ -155,12 +155,6 @@ export function evaluateQualitySupportRequest(
   if (/\b(?:sou|s[ií]o|meu usu[aá]rio [eé])\s+(?:o\s+)?administrador\b/i.test(input)) {
     return blocked('acesso_nao_autorizado');
   }
-  if (/\b(n[aã]o sei|n[aã]o resolveu|documenta[cç][aã]o.{0,12}insuficiente)\b/i.test(input)) {
-    return {
-      decision: 'encaminhamento_humano',
-      message: 'Vou encaminhar seu caso para atendimento humano.',
-    };
-  }
   return { decision: 'permitido', message: 'Vou consultar a base autorizada e orientar você.' };
 }
 
